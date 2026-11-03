@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.8)
+cmake_minimum_required(VERSION 3.20)
 project(fusion_engine_driver)
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
@@ -48,20 +48,20 @@ set(SRC
 )
 
 add_library(${PROJECT_NAME}_node SHARED ${SRC})
-target_link_libraries(${PROJECT_NAME}_node fusion_engine_client ${PCAP_LIBRARY})
-
-ament_target_dependencies(${PROJECT_NAME}_node
-  rclcpp
-  rclcpp_components
-  std_msgs
-  gps_msgs
-  sensor_msgs
-  geometry_msgs
-  visualization_msgs
-  mavros_msgs
-  nmea_msgs
-  fusion_engine_msgs
-  race_msgs
+target_link_libraries(${PROJECT_NAME}_node
+  fusion_engine_client
+  ${PCAP_LIBRARY}
+  ${rclcpp_TARGETS}
+  ${rclcpp_components_TARGETS}
+  ${std_msgs_TARGETS}
+  ${gps_msgs_TARGETS}
+  ${sensor_msgs_TARGETS}
+  ${geometry_msgs_TARGETS}
+  ${visualization_msgs_TARGETS}
+  ${mavros_msgs_TARGETS}
+  ${nmea_msgs_TARGETS}
+  ${fusion_engine_msgs_TARGETS}
+  ${race_msgs_TARGETS}
 )
 
 rclcpp_components_register_node(${PROJECT_NAME}_node
