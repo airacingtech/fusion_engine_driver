@@ -11,6 +11,7 @@
 #include "rclcpp/rclcpp.hpp"
 #include "fusion_engine_interface.hpp"
 #include "errors.hpp"
+#include "chrony_shm.hpp"
 #include "clock_sync.hpp"
 #include "race_msgs/msg/wheel_speed_report.hpp"
 
@@ -49,14 +50,22 @@ private:
 
   std::string frame_id_;
 
+  // GPS: stamp on GPS time, for hosts whose clock is disciplined to GNSS time.
+  // HOST: stamp on the host clock through ClockSync, for hosts that are not, or that
+  // this node disciplines itself (chrony_shm_).
+  enum class StampTimeBase {GPS, HOST};
+  StampTimeBase stamp_time_base_;
+
   // p1 -> GPS clock offset, taken exactly from POSE messages that carry the
-  // same instant on both clocks. ClockSync remains the GPS-denied fallback.
+  // same instant on both clocks. Stamps with the GPS time base; ClockSync covers
+  // the host time base and the GPS time base before the first valid POSE.
   int64_t p1_to_gps_ns_ = 0;
   bool have_p1_to_gps_ = false;
   int64_t last_p1_ns_ = 0;
   bool have_last_p1_ = false;
 
   std::unique_ptr<art::ClockSync> clock_sync_;
+  std::unique_ptr<art::ChronyShm> chrony_shm_;
 
 
   std::thread listener_thread_;

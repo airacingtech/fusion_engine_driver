@@ -2,6 +2,8 @@
 #include <limits>
 #include <cmath>
 #include <new>
+#include <stdexcept>
+#include <string>
 
 #include <point_one/fusion_engine/messages/measurements.h>
 #include <point_one/fusion_engine/messages/crc.h>
@@ -37,17 +39,47 @@ FusionEngineNode::FusionEngineNode(const rclcpp::NodeOptions & options)
   bool enable_pcap = declare_parameter("enable_pcap", false);
   std::string pcap_file = declare_parameter("pcap_file", "");
 
+  const std::string stamp_time_base = declare_parameter("stamp_time_base", "gps");
+  if (stamp_time_base == "gps") {
+    stamp_time_base_ = StampTimeBase::GPS;
+  } else if (stamp_time_base == "host") {
+    stamp_time_base_ = StampTimeBase::HOST;
+  } else {
+    throw std::invalid_argument(
+      "stamp_time_base must be 'gps' or 'host', got '" + stamp_time_base + "'");
+  }
+  RCLCPP_INFO(get_logger(), "Stamp time base: %s", stamp_time_base.c_str());
+
   // Clock sync: map device (p1) time -> host clock so bursty transport delivery
-  // stops contaminating measurement timestamps. On by default; disable on
-  // systems already disciplined in the background (PTP / GPS-PPS / chrony).
+  // stops contaminating measurement timestamps. Disabled, host-clock stamps are
+  // receipt time.
   art::ClockSync::Config clock_cfg;
   clock_cfg.enabled = declare_parameter("enable_clock_sync", true);
   clock_cfg.window_sec = declare_parameter("clock_sync.window_sec", 2.0);
   clock_cfg.min_samples = static_cast<std::size_t>(
     declare_parameter("clock_sync.min_samples", 50));
+  clock_cfg.envelope_latency_sec = declare_parameter("clock_sync.envelope_latency_sec", 0.0);
   clock_sync_ = std::make_unique<art::ClockSync>(clock_cfg);
-  RCLCPP_INFO(get_logger(), "Clock sync %s",
-    clock_cfg.enabled ? "ENABLED (device-time stamping)" : "disabled (receipt time)");
+  RCLCPP_INFO(get_logger(), "Clock sync %s, envelope latency %.4f s",
+    clock_cfg.enabled ? "ENABLED (device-time stamping)" : "disabled (receipt time)",
+    clock_cfg.envelope_latency_sec);
+
+  // Disciplines the system clock to GPS time through chronyd's SHM refclock; -1 leaves it alone.
+  const int chrony_shm_unit = declare_parameter("chrony_shm_unit", -1);
+  if (chrony_shm_unit >= 0) {
+    if (stamp_time_base_ != StampTimeBase::HOST || !clock_cfg.enabled) {
+      throw std::invalid_argument(
+        "chrony_shm_unit needs stamp_time_base 'host' and enable_clock_sync, "
+        "whose host-clock mapping it measures the system clock with");
+    }
+    try {
+      chrony_shm_ = std::make_unique<art::ChronyShm>(chrony_shm_unit);
+      RCLCPP_INFO(get_logger(), "Feeding GPS time to chronyd SHM unit %d", chrony_shm_unit);
+    } catch (const std::runtime_error & e) {
+      // The stamps stay right without it; only the system clock goes undisciplined.
+      RCLCPP_ERROR(get_logger(), "Not disciplining the system clock: %s", e.what());
+    }
+  }
 
   // Wheel-speed injection: forward vehicle wheel speeds to the device as
   // FusionEngine WheelSpeedInput messages over the active connection. Off by
@@ -169,15 +201,21 @@ void FusionEngineNode::handleFusionMessage(
     last_p1_ns_ = p1_ns;
     have_last_p1_ = true;
 
-    if (have_p1_to_gps_) {
+    if (stamp_time_base_ == StampTimeBase::GPS && have_p1_to_gps_) {
       stamp = rclcpp::Time(art::gps_ns_to_unix_ns(p1_ns + p1_to_gps_ns_), RCL_ROS_TIME);
     } else {
-      // GPS-denied fallback: envelope-estimated p1 -> host mapping. corr is 0
-      // while disabled/warming up (host_s == arrival); the small subtraction
-      // preserves arrival's nanosecond precision.
+      // Envelope-estimated p1 -> host mapping. corr is 0 while disabled/warming
+      // up (host_s == arrival); the small subtraction preserves arrival's
+      // nanosecond precision.
       const double host_s = clock_sync_->update(p1_ns * 1e-9, arrival.seconds());
       const double corr_s = arrival.seconds() - host_s;
       stamp = arrival - rclcpp::Duration::from_seconds(corr_s);
+
+      if (chrony_shm_ && header.message_type == MessageType::POSE && have_p1_to_gps_ &&
+        clock_sync_->converged())
+      {
+        chrony_shm_->write(stamp.nanoseconds(), art::gps_ns_to_unix_ns(p1_ns + p1_to_gps_ns_));
+      }
     }
   }
 

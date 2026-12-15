@@ -61,6 +61,26 @@ TEST(ClockSync, RecoversMeasurementTimeThroughBurstyLatency) {
   EXPECT_LT(worst, 1.5e-3) << "worst error " << worst * 1e3 << " ms";
 }
 
+TEST(ClockSync, SubtractsMeasuredEnvelopeLatency) {
+  // A device that buffers its output delivers no sample faster than its fixed
+  // output latency, so only the configured envelope latency brings the stamp
+  // back to the measurement instant.
+  constexpr double OUTPUT_LATENCY = 0.027;
+  art::ClockSync::Config c = cfg(true);
+  c.envelope_latency_sec = OUTPUT_LATENCY;
+  art::ClockSync cs(c);
+  std::mt19937 rng(17);
+  std::exponential_distribution<double> jit(1.0 / 0.003);
+  double worst = 0.0;
+  for (int i = 0; i < 4000; ++i) {
+    const double d = D0 + i * DT;
+    const double latency = (i % 5 == 0) ? OUTPUT_LATENCY : OUTPUT_LATENCY + jit(rng);
+    const double host = cs.update(d, true_host(d, 1.0) + latency);
+    if (i > 1000) {worst = std::max(worst, std::fabs(host - true_host(d, 1.0)));}
+  }
+  EXPECT_LT(worst, 1.5e-3) << "output latency left in stamp: " << worst * 1e3 << " ms";
+}
+
 TEST(ClockSync, TracksOscillatorSkewViaContinuousOffset) {
   // Skew is not fit explicitly; the continuously re-estimated offset must follow
   // it so error stays bounded over a long run with a large drift.

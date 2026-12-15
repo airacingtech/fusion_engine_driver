@@ -92,6 +92,9 @@ if(BUILD_TESTING)
   ament_add_gtest(test_gps_time test/test_gps_time.cpp)
   target_include_directories(test_gps_time PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/utils)
+  ament_add_gtest(test_chrony_shm test/test_chrony_shm.cpp)
+  target_include_directories(test_chrony_shm PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/utils)
 endif()
 
 ament_export_dependencies(rosidl_default_runtime)

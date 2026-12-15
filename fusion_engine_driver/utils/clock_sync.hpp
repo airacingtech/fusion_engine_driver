@@ -14,13 +14,16 @@ namespace art
 /// A sensor delivers each measurement with its own device clock time `d`; the
 /// host observes it at arrival time `a = host(d) + latency`, latency >= 0. Bursty
 /// transport, packet coalescing and CPU-load spikes only ever push `a` ABOVE the
-/// true line, so the minimum-latency samples define host(d).
+/// true line, so the minimum-latency samples define host(d). A device that
+/// buffers its output never delivers at zero latency, so that envelope sits its
+/// fixed output latency above the true line; `envelope_latency_sec` removes it.
 ///
 /// It tracks the offset `host - device` as a low quantile of `(a - d)` over a
 /// short sliding window, smoothed with a rate-independent time constant, and maps
-/// `host(d) = d + offset`. Oscillator skew (the device and host clocks running at
-/// slightly different rates) shows up as a slowly drifting offset, which the
-/// continuous re-estimation follows; the residual lag is skew x window (sub-ms).
+/// `host(d) = d + offset - envelope_latency_sec`. Oscillator skew (the device
+/// and host clocks running at slightly different rates) shows up as a slowly
+/// drifting offset, which the continuous re-estimation follows; the residual lag
+/// is skew x window (sub-ms).
 /// We deliberately do NOT fit an explicit slope: over the few-second baseline a
 /// driver can hold, the ~1 ms skew signal is buried under several ms of latency
 /// jitter, so a slope fit is unstable and injects more error than it removes.
@@ -39,6 +42,9 @@ public:
     double reset_gap_sec = 1.0;       ///< backward device-time jump => device reset
     double smoothing_tau_sec = 1.0;   ///< time constant for offset smoothing
     double envelope_quantile = 0.05;  ///< low quantile of (a-d) used as the offset
+    /// Device-to-host latency at that quantile, measured against a host clock
+    /// disciplined to the device's time base; 0 assumes delivery is instant.
+    double envelope_latency_sec = 0.0;
   };
 
   explicit ClockSync(const Config & cfg)
@@ -49,8 +55,8 @@ public:
   double offset() const {return offset_;}
 
   /// Feed one (device seconds, host arrival seconds) pair; return the host-clock
-  /// stamp to publish: device time + estimated offset. Returns `arrival_s`
-  /// unchanged while disabled or warming up.
+  /// stamp to publish: device time + estimated offset - envelope latency.
+  /// Returns `arrival_s` unchanged while disabled or warming up.
   ///
   /// This is a pure per-call offset mapper with NO output-sequence state, so it
   /// can be shared across several interleaved message streams (e.g. IMU 125 Hz,
@@ -78,7 +84,7 @@ public:
 
     fit(arrival_s);
 
-    return converged_ ? device_s + offset_ : arrival_s;
+    return converged_ ? device_s + offset_ - cfg_.envelope_latency_sec : arrival_s;
   }
 
 private:
